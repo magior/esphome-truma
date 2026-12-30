@@ -37,6 +37,8 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
   // Same for all fields of the heater write. Also read from the LIN event task by the AUTO write, which carries them.
   StatusFrameHeaterResponse pending_response() const;
 
+  // On a Combi, the CP Plus offers Boost only with a target more than 10 °C above the room (Truma manual). A change
+  // to Boost below that is not sent; the last status is published again to show the real mode.
   bool action_heater_room(uint8_t temperature, HeatingMode mode = HeatingMode::HEATING_MODE_OFF);
   bool action_heater_water(uint8_t temperature);
   bool action_heater_water(TargetTemp temperature);
