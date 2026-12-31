@@ -21,6 +21,10 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
   void reset() override;
   // LIN event task.
   void set_status(StatusFrameHeater val) override;
+  // LIN event task: the CP Plus acknowledged the upload `command_counter` with OKAY. If it was the last heater upload,
+  // its values reach the main loop like a received status, so the climates show them at once: the C3 sends no heater
+  // status after a target change, only when the heater state or a temperature changes.
+  void on_upload_accepted(uint8_t command_counter);
 
   // Heating mode for the fan-mode select: Vario Heat modes only on a Vario Heat heater (H3, TRUMA_DEVICE
   // HEATER_VARIO); every Combi uses ECO/HIGH. The Combi 6 Gas heater H5.00.00 reports 0x05, which
@@ -54,6 +58,10 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
 
   // LIN event task only: the last status kept the previous current temperatures.
   bool wake_up_values_skipped_{false};
+  // LIN event task only: the last heater upload, its command counter and whether it still awaits its ack.
+  StatusFrameHeaterResponse uploaded_{};
+  uint8_t uploaded_counter_{0};
+  bool uploaded_pending_{false};
 };
 
 }  // namespace truma_inetbox
