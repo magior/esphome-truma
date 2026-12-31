@@ -31,31 +31,32 @@ StatusFrameAirconAutoResponse *TrumaiNetBoxAppAirconAuto::update_prepare() {
 
 void TrumaiNetBoxAppAirconAuto::create_update_data(StatusFrame *response, uint8_t *response_len,
                                                    uint8_t command_counter) {
-  TrumaStausFrameResponseStorage<StatusFrameAirconAuto, StatusFrameAirconAutoResponse>::update_submitted();
+  const StatusFrameAirconAutoResponse update = this->take_submitted_();
   status_frame_create_empty(response, STATUS_FRAME_AIRCON_AUTO_RESPONSE, sizeof(StatusFrameAirconAutoResponse),
                             command_counter);
 
-  response->airconAutoResponse.unknown_02 = this->update_status_.unknown_02;
-  response->airconAutoResponse.unknown_04 = this->update_status_.unknown_04;
-  response->airconAutoResponse.target_temp_aircon_auto = this->update_status_.target_temp_aircon_auto;
+  response->airconAutoResponse.unknown_02 = update.unknown_02;
+  response->airconAutoResponse.unknown_04 = update.unknown_04;
+  response->airconAutoResponse.target_temp_aircon_auto = update.target_temp_aircon_auto;
 
   // The heater fields go along as the heater will have them, otherwise the write could undo a heater update the last
   // AUTO status does not show yet. An original iNet Box sends a just changed water target here before the CP Plus
   // reports it (issue #32 logs). Without a heater status they come from the last AUTO status.
-  auto *heater = this->parent_->get_heater();
-  if (heater->get_status_valid()) {
-    const StatusFrameHeaterResponse pending = heater->pending_response();
+  StatusFrameHeaterResponse pending;
+  if (this->parent_->get_heater()->pending_response_for_upload(&pending)) {
     response->airconAutoResponse.energy_mix_a = pending.energy_mix_a;
     response->airconAutoResponse.energy_mix_b = pending.energy_mix_b;
     response->airconAutoResponse.el_power_level_a = pending.el_power_level_a;
     response->airconAutoResponse.target_temp_water = pending.target_temp_water;
     response->airconAutoResponse.el_power_level_b = pending.el_power_level_b;
   } else {
-    response->airconAutoResponse.energy_mix_a = this->data_.energy_mix_a;
-    response->airconAutoResponse.energy_mix_b = this->data_.energy_mix_b;
-    response->airconAutoResponse.el_power_level_a = this->data_.el_power_level_a;
-    response->airconAutoResponse.target_temp_water = this->data_.target_temp_water;
-    response->airconAutoResponse.el_power_level_b = this->data_.el_power_level_b;
+    StatusFrameAirconAuto last;
+    this->last_status_(&last);
+    response->airconAutoResponse.energy_mix_a = last.energy_mix_a;
+    response->airconAutoResponse.energy_mix_b = last.energy_mix_b;
+    response->airconAutoResponse.el_power_level_a = last.el_power_level_a;
+    response->airconAutoResponse.target_temp_water = last.target_temp_water;
+    response->airconAutoResponse.el_power_level_b = last.el_power_level_b;
   }
 
   status_frame_calculate_checksum(response);

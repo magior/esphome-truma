@@ -20,15 +20,15 @@ static constexpr uint16_t WAKE_UP_WATER = 0x0C9E;
 // The CP Plus offers Boost only above this gap between target and room.
 static constexpr float BOOST_MIN_GAP = 10;
 
-StatusFrameHeaterResponse TrumaiNetBoxAppHeater::response_from_status_() const {
+StatusFrameHeaterResponse TrumaiNetBoxAppHeater::response_from_status_(const StatusFrameHeater &status) {
   StatusFrameHeaterResponse response = {};
-  response.target_temp_room = this->data_.target_temp_room;
-  response.heating_mode = this->data_.heating_mode;
-  response.el_power_level_a = this->data_.el_power_level_a;
-  response.target_temp_water = this->data_.target_temp_water;
-  response.el_power_level_b = this->data_.el_power_level_b;
-  response.energy_mix_a = this->data_.energy_mix_a;
-  response.energy_mix_b = this->data_.energy_mix_b;
+  response.target_temp_room = status.target_temp_room;
+  response.heating_mode = status.heating_mode;
+  response.el_power_level_a = status.el_power_level_a;
+  response.target_temp_water = status.target_temp_water;
+  response.el_power_level_b = status.el_power_level_b;
+  response.energy_mix_a = status.energy_mix_a;
+  response.energy_mix_b = status.energy_mix_b;
   return response;
 }
 
@@ -38,7 +38,7 @@ StatusFrameHeaterResponse *TrumaiNetBoxAppHeater::update_prepare() {
     return &this->update_status_;
   }
 
-  this->update_status_ = this->response_from_status_();
+  this->update_status_ = response_from_status_(this->data_);
   this->update_status_prepared_.store(true);
   return &this->update_status_;
 }
@@ -47,7 +47,19 @@ StatusFrameHeaterResponse TrumaiNetBoxAppHeater::pending_response() const {
   if (this->update_status_prepared_.load() || this->update_status_stale_.load()) {
     return this->update_status_;
   }
-  return this->response_from_status_();
+  return response_from_status_(this->data_);
+}
+
+bool TrumaiNetBoxAppHeater::pending_response_for_upload(StatusFrameHeaterResponse *response) {
+  std::lock_guard<std::mutex> guard(this->lock_);
+  if (!this->incoming_valid_) {
+    return false;
+  }
+  // A status received after the upload already shows it, even before the main loop ends the stale state.
+  const bool unconfirmed = this->update_status_stale_.load() && !this->stale_clear_pending_;
+  *response = this->update_status_unsubmitted_.load() || unconfirmed ? this->submitted_
+                                                                     : response_from_status_(this->incoming_);
+  return true;
 }
 
 void TrumaiNetBoxAppHeater::set_status(StatusFrameHeater val) {
@@ -63,9 +75,10 @@ void TrumaiNetBoxAppHeater::set_status(StatusFrameHeater val) {
                        val.current_temp_water == WAKE_UP_WATER && !this->wake_up_values_skipped_;
   if (wake_up) {
     ESP_LOGD(TAG, "Current temperatures 31.1/50°C after the heater wake-up values, keeping the last ones");
-    const bool previous = this->data_valid_.load();
-    val.current_temp_room = previous ? this->data_.current_temp_room : 0;
-    val.current_temp_water = previous ? this->data_.current_temp_water : 0;
+    StatusFrameHeater last;
+    const bool previous = this->last_status_(&last);
+    val.current_temp_room = previous ? last.current_temp_room : 0;
+    val.current_temp_water = previous ? last.current_temp_water : 0;
   }
   this->wake_up_values_skipped_ = wake_up;
   TrumaStausFrameResponseStorage<StatusFrameHeater, StatusFrameHeaterResponse>::set_status(val);
@@ -78,16 +91,16 @@ void TrumaiNetBoxAppHeater::reset() {
 
 void TrumaiNetBoxAppHeater::create_update_data(StatusFrame *response, uint8_t *response_len,
                                                uint8_t command_counter) {
-  TrumaStausFrameResponseStorage<StatusFrameHeater, StatusFrameHeaterResponse>::update_submitted();
+  const StatusFrameHeaterResponse update = this->take_submitted_();
   status_frame_create_empty(response, STATUS_FRAME_HEATER_RESPONSE, sizeof(StatusFrameHeaterResponse), command_counter);
 
-  response->heaterResponse.target_temp_room = this->update_status_.target_temp_room;
-  response->heaterResponse.heating_mode = this->update_status_.heating_mode;
-  response->heaterResponse.target_temp_water = this->update_status_.target_temp_water;
-  response->heaterResponse.energy_mix_a = this->update_status_.energy_mix_a;
-  response->heaterResponse.energy_mix_b = this->update_status_.energy_mix_b;
-  response->heaterResponse.el_power_level_a = this->update_status_.el_power_level_a;
-  response->heaterResponse.el_power_level_b = this->update_status_.el_power_level_b;
+  response->heaterResponse.target_temp_room = update.target_temp_room;
+  response->heaterResponse.heating_mode = update.heating_mode;
+  response->heaterResponse.target_temp_water = update.target_temp_water;
+  response->heaterResponse.energy_mix_a = update.energy_mix_a;
+  response->heaterResponse.energy_mix_b = update.energy_mix_b;
+  response->heaterResponse.el_power_level_a = update.el_power_level_a;
+  response->heaterResponse.el_power_level_b = update.el_power_level_b;
 
   status_frame_calculate_checksum(response);
   (*response_len) = sizeof(StatusFrameHeader) + sizeof(StatusFrameHeaterResponse);

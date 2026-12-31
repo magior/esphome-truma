@@ -50,34 +50,38 @@ StatusFrameAirconManualResponse *TrumaiNetBoxAppAirconManual::update_prepare() {
 
 void TrumaiNetBoxAppAirconManual::create_update_data(StatusFrame *response, uint8_t *response_len,
                                                      uint8_t command_counter) {
-  TrumaStausFrameResponseStorage<StatusFrameAirconManual, StatusFrameAirconManualResponse>::update_submitted();
+  const StatusFrameAirconManualResponse update = this->take_submitted_();
   status_frame_create_empty(response, STATUS_FRAME_AIRCON_MANUAL_RESPONSE, sizeof(StatusFrameAirconManualResponse),
                             command_counter);
 
   // CP Plus C.04.05.02 reports vent mode 0xFF while the aircon is off (issue #28). Echoing it back
   // is rejected with ACK 0x02, so replace any unknown value before sending.
-  AirconVentMode vent_mode = this->update_status_.vent_mode;
+  AirconVentMode vent_mode = update.vent_mode;
   if (!is_valid_vent_mode(vent_mode)) {
-    vent_mode = this->update_status_.mode == AirconMode::AIRCON_MODE_AUTO ? AirconVentMode::AIRCON_VENT_AUTO
-                                                                          : AirconVentMode::AIRCON_VENT_LOW;
-    ESP_LOGD(TAG, "Unknown vent mode 0x%02X replaced by 0x%02X", (uint8_t) this->update_status_.vent_mode,
-             (uint8_t) vent_mode);
+    vent_mode = update.mode == AirconMode::AIRCON_MODE_AUTO ? AirconVentMode::AIRCON_VENT_AUTO
+                                                            : AirconVentMode::AIRCON_VENT_LOW;
+    ESP_LOGD(TAG, "Unknown vent mode 0x%02X replaced by 0x%02X", (uint8_t) update.vent_mode, (uint8_t) vent_mode);
   }
 
-  response->airconManualResponse.mode = this->update_status_.mode;
+  response->airconManualResponse.mode = update.mode;
   response->airconManualResponse.unknown_02 = 0x00;
   response->airconManualResponse.vent_mode = vent_mode;
   response->airconManualResponse.aircon_on = 0x01;  // Must always be 1
-  response->airconManualResponse.target_temp_aircon = this->update_status_.target_temp_aircon;
+  response->airconManualResponse.target_temp_aircon = update.target_temp_aircon;
   // Copied from the last status frame in update_prepare(), so other commands keep the light as it is.
-  response->airconManualResponse.light = this->update_status_.light;
+  response->airconManualResponse.light = update.light;
   memset(response->airconManualResponse.padding, 0x00, sizeof(response->airconManualResponse.padding));
   // Echo the water target, otherwise the write turns the water heater off. Taken as the heater will have it, like the
   // AUTO write, so a water change the last aircon status does not show yet is kept. Without a heater status it comes
   // from the last aircon status.
-  auto *heater = this->parent_->get_heater();
-  response->airconManualResponse.target_temp_water =
-      heater->get_status_valid() ? heater->pending_response().target_temp_water : this->data_.target_temp_water;
+  StatusFrameHeaterResponse pending;
+  if (this->parent_->get_heater()->pending_response_for_upload(&pending)) {
+    response->airconManualResponse.target_temp_water = pending.target_temp_water;
+  } else {
+    StatusFrameAirconManual last;
+    this->last_status_(&last);
+    response->airconManualResponse.target_temp_water = last.target_temp_water;
+  }
 
   status_frame_calculate_checksum(response);
   (*response_len) = sizeof(StatusFrameHeader) + sizeof(StatusFrameAirconManualResponse);

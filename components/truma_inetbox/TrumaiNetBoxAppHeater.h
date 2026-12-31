@@ -34,8 +34,10 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
   // not yet confirmed by a status frame, otherwise the last status.
   TargetTemp pending_target_temp_room() const;
   TargetTemp pending_target_temp_water() const;
-  // Same for all fields of the heater write. Also read from the LIN event task by the AUTO write, which carries them.
+  // Same for all fields of the heater write.
   StatusFrameHeaterResponse pending_response() const;
+  // LIN event task: the same for the aircon writes, which carry heater fields. False without a heater status.
+  bool pending_response_for_upload(StatusFrameHeaterResponse *response);
 
   // On a Combi, the CP Plus offers Boost only with a target more than 10 °C above the room (Truma manual). A change
   // to Boost below that is not sent; the last status is published again to show the real mode.
@@ -47,8 +49,8 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
                                 ElectricPowerLevel el_power_level = ElectricPowerLevel::ELECTRIC_POWER_LEVEL_0);
 
  protected:
-  // The heater write as the last status has it.
-  StatusFrameHeaterResponse response_from_status_() const;
+  // The heater write as `status` has it.
+  static StatusFrameHeaterResponse response_from_status_(const StatusFrameHeater &status);
 
   // LIN event task only: the last status kept the previous current temperatures.
   bool wake_up_values_skipped_{false};
