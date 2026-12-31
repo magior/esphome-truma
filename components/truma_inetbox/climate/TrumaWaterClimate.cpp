@@ -4,6 +4,9 @@
 // Additional term under GPL-3.0 section 7(b) for the parts by Havanti: see NOTICE in the root of the repository above.
 
 #include "TrumaWaterClimate.h"
+
+#include <cmath>
+
 #include "esphome/components/truma_inetbox/helpers.h"
 
 namespace esphome {
@@ -22,6 +25,9 @@ void TrumaWaterClimate::setup() {
   this->parent_->get_heater()->add_on_message_callback([this](const StatusFrameHeater *status_heater) {
     // Publish updated state
     this->target_temperature = water_temp_200_fix(temp_code_to_decimal(status_heater->target_temp_water));
+    if (!std::isnan(this->target_temperature)) {
+      this->last_target_temperature_ = this->target_temperature;
+    }
     this->current_temperature = temp_code_to_decimal(status_heater->current_temp_water);
     this->mode = (status_heater->target_temp_water == TargetTemp::TARGET_TEMP_OFF) ? climate::CLIMATE_MODE_OFF
                                                                                    : climate::CLIMATE_MODE_HEAT;
@@ -41,10 +47,10 @@ void TrumaWaterClimate::control(const climate::ClimateCall &call) {
     climate::ClimateMode mode = *call.get_mode();
     switch (mode) {
       case climate::CLIMATE_MODE_HEAT:
-        // A target in the same call or a pending one from a previous call wins over the switch-on default.
+        // Switch on to the last target; a target in the same call or a pending one from a previous call wins.
         if (this->parent_->get_heater()->pending_target_temp_water() == TargetTemp::TARGET_TEMP_OFF &&
             !call.get_target_temperature().has_value()) {
-          this->parent_->get_heater()->action_heater_water(WATER_SWITCH_ON_TEMPERATURE);
+          this->parent_->get_heater()->action_heater_water(static_cast<uint8_t>(this->last_target_temperature_));
         }
         break;
       default:
