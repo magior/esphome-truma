@@ -7,6 +7,7 @@
 
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/truma_inetbox/TrumaiNetBoxApp.h"
+#include "esphome/components/truma_inetbox/helpers.h"
 
 namespace esphome {
 namespace truma_inetbox {
@@ -19,6 +20,10 @@ class TrumaWaterClimate : public Component, public climate::Climate, public Pare
   void control(const climate::ClimateCall &call) override;
 
   climate::ClimateTraits traits() override;
+
+ protected:
+  // Used to switch back on. Before any target since boot: the switch-on value, the lowest.
+  float last_target_temperature_{WATER_SWITCH_ON_TEMPERATURE};
 };
 }  // namespace truma_inetbox
 }  // namespace esphome

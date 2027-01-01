@@ -21,6 +21,9 @@ void TrumaRoomClimate::setup() {
   this->parent_->get_heater()->add_on_message_callback([this](const StatusFrameHeater *status_heater) {
     // Publish updated state
     this->target_temperature = temp_code_to_decimal(status_heater->target_temp_room);
+    if (!std::isnan(this->target_temperature)) {
+      this->last_target_temperature_ = this->target_temperature;
+    }
     this->current_temperature = temp_code_to_decimal(status_heater->current_temp_room);
     this->mode = std::isnan(this->target_temperature) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT;
 
@@ -60,10 +63,10 @@ void TrumaRoomClimate::control(const climate::ClimateCall &call) {
     switched_off = mode == climate::CLIMATE_MODE_OFF;
     switch (mode) {
       case climate::CLIMATE_MODE_HEAT:
-        // A target in the same call or a pending one from a previous call wins over the switch-on default.
+        // Switch on to the last target; a target in the same call or a pending one from a previous call wins.
         if (heater->pending_target_temp_room() == TargetTemp::TARGET_TEMP_OFF &&
             !call.get_target_temperature().has_value()) {
-          heater->action_heater_room(ROOM_SWITCH_ON_TEMPERATURE);
+          heater->action_heater_room(static_cast<uint8_t>(this->last_target_temperature_));
         }
         break;
       default:
@@ -75,7 +78,8 @@ void TrumaRoomClimate::control(const climate::ClimateCall &call) {
   // A fan mode would switch the heater back on.
   if (call.get_fan_mode().has_value() && !switched_off) {
     auto fan_mode = *call.get_fan_mode();
-    float temp = temp_code_to_decimal(heater->pending_target_temp_room(), 0);
+    // While off, a fan mode switches on to the last target.
+    float temp = temp_code_to_decimal(heater->pending_target_temp_room(), this->last_target_temperature_);
     if (call.get_target_temperature().has_value()) {
       temp = *call.get_target_temperature();
     }
