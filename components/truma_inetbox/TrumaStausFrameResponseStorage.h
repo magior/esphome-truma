@@ -40,6 +40,7 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
     this->update_status_stale_.store(false);
     this->stale_clear_pending_ = false;
     this->update_status_rejected_.store(false);
+    this->update_accepted_pending_ = false;
     for (auto &sent : this->updates_sent_) {
       sent.open = false;
     }
@@ -84,12 +85,20 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
         this->update_rejected_waits_ = others_open;
         this->update_status_rejected_.store(true);
       }
-    } else if (okay && static_cast<int32_t>(acknowledged->sent_at - this->update_rejected_.sent_at) > 0) {
+    } else if (okay && sent_after_(*acknowledged, this->update_rejected_)) {
       // The CP Plus took an update built on the refused one, so it holds those values now: nothing to take out.
       this->update_status_rejected_.store(false);
     } else {
       this->update_rejected_waits_ = others_open;
     }
+    if (okay && !acknowledged->covered) {
+      this->update_accepted_ = *acknowledged;
+      this->update_accepted_pending_ = true;
+      for (auto &sent : this->updates_sent_) {
+        sent.covered = sent.covered || (sent.open && !sent_after_(sent, *acknowledged));
+      }
+    }
+    this->show_accepted_();
     return true;
   }
   // Main loop, where the actions write `update_status_`.
@@ -132,6 +141,7 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
     sent.command_counter = command_counter;
     sent.sent_at = millis();
     sent.open = true;
+    sent.covered = false;
     this->update_status_origin_ = this->submitted_;
     return this->submitted_;
   }
@@ -164,7 +174,11 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
     this->data_updated_.store(true);
     this->update_status_rejected_.store(false);
   }
-  void on_status_received_() override { this->stale_clear_pending_ = true; }
+  void on_status_received_() override {
+    this->stale_clear_pending_ = true;
+    // Newer than an accepted update that still waits to be shown.
+    this->update_accepted_pending_ = false;
+  }
   // The stale state ends here and not in set_status(): until `data_` has the new status, update_prepare() must not
   // copy it.
   void on_status_adopted_() override {
@@ -178,6 +192,10 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
   // Called with `lock_` held.
   virtual void update_rebase_(const TResponse &rejected, const TResponse &origin) {}
 
+  // Writes the values of an accepted update into the last status. False: this frame type waits for a status.
+  // LIN event task, with `lock_` held.
+  virtual bool update_to_status_(const TResponse &update, T *status) const { return false; }
+
   struct UpdateSent {
     TResponse update;
     // What it was built on.
@@ -186,7 +204,29 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
     uint32_t sent_at;
     // Not acknowledged yet.
     bool open{false};
+    // The CP Plus accepted a later one, which holds these values or newer ones.
+    bool covered{false};
   };
+  static bool sent_after_(const UpdateSent &sent, const UpdateSent &other) {
+    return static_cast<int32_t>(sent.sent_at - other.sent_at) > 0;
+  }
+  // LIN event task, with `lock_` held: hands the accepted update to the main loop like a received status. Not while a
+  // later update waits for its acknowledge: listeners would go back to the older values for that time.
+  void show_accepted_() {
+    if (!this->update_accepted_pending_) {
+      return;
+    }
+    for (const auto &sent : this->updates_sent_) {
+      if (sent.open && sent_after_(sent, this->update_accepted_)) {
+        return;
+      }
+    }
+    this->update_accepted_pending_ = false;
+    if (this->incoming_valid_ && this->update_to_status_(this->update_accepted_.update, &this->incoming_)) {
+      this->data_updated_.store(true);
+      this->on_status_received_();
+    }
+  }
 
   // Prepared means `update_status_` holds a change not yet sent, on top of a copy of `data_`.
   std::atomic<bool> update_status_prepared_{false};
@@ -212,6 +252,9 @@ class TrumaStausFrameResponseStorage : public TrumaStausFrameStorage<T>, public 
   UpdateSent update_rejected_{};
   bool update_rejected_waits_{false};
   uint32_t update_rejected_at_{0};
+  // The last accepted update, and whether it still waits to be shown.
+  UpdateSent update_accepted_{};
+  bool update_accepted_pending_{false};
 };
 
 }  // namespace truma_inetbox

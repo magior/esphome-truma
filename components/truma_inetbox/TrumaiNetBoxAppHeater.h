@@ -49,6 +49,9 @@ class TrumaiNetBoxAppHeater : public TrumaStausFrameResponseStorage<StatusFrameH
  protected:
   // The heater write as `status` has it.
   static StatusFrameHeaterResponse response_from_status_(const StatusFrameHeater &status);
+  // An accepted heater update shows at once: the C3 sends no heater status after a target change, only when the heater
+  // state or a temperature changes.
+  bool update_to_status_(const StatusFrameHeaterResponse &update, StatusFrameHeater *status) const override;
   void update_rebase_(const StatusFrameHeaterResponse &rejected, const StatusFrameHeaterResponse &origin) override;
 
   // LIN event task only: the last status kept the previous current temperatures.

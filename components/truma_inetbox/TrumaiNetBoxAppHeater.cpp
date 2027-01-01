@@ -59,6 +59,18 @@ bool TrumaiNetBoxAppHeater::pending_response_for_upload(StatusFrameHeaterRespons
   return true;
 }
 
+bool TrumaiNetBoxAppHeater::update_to_status_(const StatusFrameHeaterResponse &update,
+                                              StatusFrameHeater *status) const {
+  status->target_temp_room = update.target_temp_room;
+  status->heating_mode = update.heating_mode;
+  status->target_temp_water = update.target_temp_water;
+  status->energy_mix_a = update.energy_mix_a;
+  status->energy_mix_b = update.energy_mix_b;
+  status->el_power_level_a = update.el_power_level_a;
+  status->el_power_level_b = update.el_power_level_b;
+  return true;
+}
+
 void TrumaiNetBoxAppHeater::update_rebase_(const StatusFrameHeaterResponse &rejected,
                                            const StatusFrameHeaterResponse &origin) {
   const StatusFrameHeaterResponse command = this->update_status_;
