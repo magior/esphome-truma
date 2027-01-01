@@ -8,6 +8,7 @@
 #include <atomic>
 
 #include "LinBusLog.h"
+#include "LinBusDiag.h"
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
 
@@ -59,7 +60,8 @@ class LinBusListener : public PollingComponent, public uart::UARTDevice {
   void set_lin_checksum(LIN_CHECKSUM val) { this->lin_checksum_ = val; }
   void set_cs_pin(GPIOPin *pin) { this->cs_pin_ = pin; }
   void set_fault_pin(GPIOPin *pin) { this->fault_pin_ = pin; }
-  void set_observer_mode(bool val) { this->observer_mode_ = val; }
+  void set_observer_mode(bool val) { this->observer_mode_.store(val, std::memory_order_relaxed); }
+  bool get_observer_mode() const { return this->observer_mode_.load(std::memory_order_relaxed); }
   bool get_lin_bus_fault() { return fault_on_lin_bus_reported_ > LIN_FAULT_REPORT_TICKS; }
   // micros() of the last frame with a valid checksum, 0 before the first. Every frame starts with a header from the
   // CP Plus, so this shows it is alive even when it does not address us.
@@ -72,7 +74,8 @@ class LinBusListener : public PollingComponent, public uart::UARTDevice {
   LIN_CHECKSUM lin_checksum_ = LIN_CHECKSUM::LIN_CHECKSUM_VERSION_2;
   GPIOPin *cs_pin_ = nullptr;
   GPIOPin *fault_pin_ = nullptr;
-  bool observer_mode_ = false;
+  // Written by the main loop, read by the UART task and the LIN event task.
+  std::atomic<bool> observer_mode_{false};
   // Written by the UART task, read by the main loop.
   std::atomic<uint32_t> last_valid_frame_{0};
 
@@ -85,7 +88,19 @@ class LinBusListener : public PollingComponent, public uart::UARTDevice {
   // host-side test harnesses that feed bytes without an ESP32 UART.
   void onReceive_();
 
+  // Filled by the UART task (uartEventTask_), drained by the main loop. Copy-only: never blocks.
+  SpscRing<DiagFrame, 64> diag_frames_;
+  // LIN messages dropped because the LIN message queue was full. Counted by the UART task, taken by the main loop.
+  std::atomic<uint32_t> lin_msg_dropped_{0};
+
  private:
+  uint32_t diag_pid_us_ = 0;
+  uint32_t diag_echo_us_ = 0;
+  uint8_t diag_written_[9] = {};
+  uint8_t diag_written_len_ = 0;
+  bool diag_pushed_ = false;
+  void diag_push_frame_();
+
   // Microseconds per UART Baud
   uint32_t time_per_baud_;
   static constexpr uint8_t frame_length_ = 8 /* bits */ + 1 /* Start bit */ + 2 /* Stop bits */;
@@ -131,6 +146,8 @@ class LinBusListener : public PollingComponent, public uart::UARTDevice {
     this->current_data_valid = true;
     this->current_data_count_ = 0;
     memset(this->current_data_, 0, sizeof(this->current_data_));
+    this->diag_pushed_ = false;
+    this->diag_written_len_ = 0;
   };
   void read_lin_frame_();
   void clear_uart_buffer_();
